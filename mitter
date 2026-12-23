@@ -5,290 +5,576 @@ export type EventType = string | symbol;
 
 /**
  * 事件处理函数
+ * 接收一个可选的事件参数，且不应有返回值
+ *
  * @template T 事件负载类型
+ * @param event 触发事件时传入的负载
  */
 export type Handler<T = unknown> = (event: T) => void;
 
 /**
  * 单一事件对应的回调数组
+ *
  * @template T 事件负载类型
  */
 export type EventHandlerList<T = unknown> = Array<Handler<T>>;
 
 /**
- * 全局事件存储Map
+ * 全局事件存储 Map
  * key: 事件名
- * value: 对应事件回调列表
- * @template Events 事件映射约束 {事件名: 负载类型}
+ * value: 对应事件回调列表（内部统一存储为 Handler<unknown>，避免联合类型冲突）
+ *
+ * @template Events 事件映射约束 { 事件名: 负载类型 }
  */
-export type EventHandlerMap<Events extends Record<EventType, unknown>> = Map<keyof Events, EventHandlerList<unknown>>;
+export type EventHandlerMap<Events extends Record<EventType, unknown>> = Map<
+    keyof Events,
+    EventHandlerList<unknown>
+>;
 
 /**
- * 事件分组存储项（统一内部存储为unknown消除联合类型冲突）
+ * `emitter.all` 对外暴露的只读视图
+ * 只允许读取（get / has / forEach / size 等），
+ * 不允许 set / delete / clear，也不允许对数组 push / splice
+ *
+ * @template Events 事件映射约束
  */
-type GroupItem<Events extends Record<EventType, unknown>> = {
-	type: keyof Events;
-	handler: Handler<unknown>;
+export type ReadonlyEventHandlerMap<Events extends Record<EventType, unknown>> =
+    ReadonlyMap<keyof Events, ReadonlyArray<Handler<unknown>>>;
+
+/**
+ * 批量绑定时的单项配置
+ * 通过映射类型让每个条目独立选择事件类型，并约束 handler 的负载类型
+ *
+ * @template Events 事件映射约束
+ */
+export type BindItem<Events extends Record<EventType, unknown>> = {
+    [K in keyof Events]: { type: K; handler: Handler<Events[K]> };
+}[keyof Events];
+
+/**
+ * 内部使用的分组存储项（handler 统一为 Handler<unknown>）
+ *
+ * @template Events 事件映射约束
+ */
+type GroupEntry<Events extends Record<EventType, unknown>> = {
+    type: keyof Events;
+    handler: Handler<unknown>;
 };
 
 /**
  * 事件发射器标准接口
+ *
  * @template Events 事件类型约束映射
+ *
+ * @example
+ * ```ts
+ * type Events = { foo: string; bar: number };
+ * const emitter: Emitter<Events> = mitt<Events>();
+ * emitter.on('foo', (payload) => console.log(payload)); // payload: string
+ * emitter.emit('foo', 'hello');
+ * ```
  */
 export interface Emitter<Events extends Record<EventType, unknown>> {
-	/** 只读原始事件存储Map */
-	readonly all: EventHandlerMap<Events>;
+    /**
+     * 事件类型 → 处理函数数组的映射表（只读视图）
+     * 公开用于外部检查 / 调试 / 测试断言；修改监听器请使用
+     * on / once / off，不要直接操作此 Map
+     */
+    readonly all: ReadonlyEventHandlerMap<Events>;
 
-	/**
-	 * 注册普通事件监听
-	 * @param type 事件名称
-	 * @param handler 事件回调
-	 * @returns 取消当前监听的函数
-	 */
-	on<Key extends keyof Events>(type: Key, handler: Handler<Events[Key]>): void;
+    /**
+     * 注册普通事件监听
+     * @param type 事件名称
+     * @param handler 事件回调
+     */
+    on<Key extends keyof Events>(type: Key, handler: Handler<Events[Key]>): void;
 
-	/**
-	 * 一次性事件监听，触发一次后自动解绑
-	 * @param type 事件名称
-	 * @param handler 事件回调
-	 * @returns 取消当前监听的函数
-	 */
-	once<Key extends keyof Events>(type: Key, handler: Handler<Events[Key]>): void;
+    /**
+     * 一次性事件监听，触发一次后自动解绑
+     * @param type 事件名称
+     * @param handler 事件回调
+     */
+    once<Key extends keyof Events>(
+        type: Key,
+        handler: Handler<Events[Key]>
+    ): void;
 
-	/**
-	 * 移除指定事件监听
-	 * @param type 事件名称
-	 * @param handler 不传则清空该事件所有回调
-	 */
-	off<Key extends keyof Events>(type: Key, handler?: Handler<Events[Key]>): void;
+    /**
+     * 移除指定事件监听
+     * @param type 事件名称
+     * @param handler 要移除的回调；不传则清空该事件所有回调
+     */
+    off<Key extends keyof Events>(
+        type: Key,
+        handler?: Handler<Events[Key]>
+    ): void;
 
-	/**
-	 * 触发事件（携带负载）
-	 * @param type 事件名称
-	 * @param event 事件负载数据
-	 */
-	emit<Key extends keyof Events>(type: Key, event: Events[Key]): void;
+    /**
+     * 触发事件（携带负载）
+     * @param type 事件名称
+     * @param event 事件负载数据
+     */
+    emit<Key extends keyof Events>(type: Key, event: Events[Key]): void;
 
-	/**
-	 * 无参触发事件重载
-	 * 仅当事件负载允许 undefined 时可用
-	 * @param type 事件名称
-	 */
-	emit<Key extends keyof Events>(type: undefined extends Events[Key] ? Key : never): void;
+    /**
+     * 无参触发事件重载
+     * 仅当事件负载允许 undefined 时可用
+     * @param type 事件名称
+     */
+    emit<Key extends keyof Events>(
+        type: undefined extends Events[Key] ? Key : never
+    ): void;
 
-	/**
-	 * 获取事件有效监听器数量（过滤派发中占位undefined）
-	 * @param type 事件名称
-	 */
-	listeners<Key extends keyof Events>(type: Key): number;
+    /**
+     * 获取事件有效监听器数量
+     * @param type 事件名称
+     */
+    listeners<Key extends keyof Events>(type: Key): number;
 
-	/**
-	 * 判断事件是否存在有效监听器
-	 * @param type 事件名称
-	 */
-	hasListeners<Key extends keyof Events>(type: Key): boolean;
+    /**
+     * 判断事件是否存在有效监听器
+     * @param type 事件名称
+     */
+    hasListeners<Key extends keyof Events>(type: Key): boolean;
 
-	/**
-	 * 批量绑定一组事件，支持分组统一解绑
-	 * @param bindKey 分组唯一标识
-	 * @param handlers 批量事件配置列表
-	 * @returns 解绑当前分组所有事件的函数
-	 */
-	binds<Key extends keyof Events>(bindKey: string, handlers: Array<{ type: Key; handler: Handler<Events[Key]> }>): void;
+    /**
+     * 批量绑定一组事件，支持分组统一解绑
+     * 若 bindKey 已存在，会先解绑旧分组再绑定新分组
+     *
+     * @param bindKey 分组唯一标识
+     * @param bindList 批量事件配置列表
+     */
+    binds(bindKey: string, bindList: Array<BindItem<Events>>): void;
 
-	/**
-	 * 解绑指定分组下全部事件监听
-	 * @param bindKey 分组唯一标识
-	 */
-	unbinds(bindKey: string): void;
+    /**
+     * 解绑指定分组下全部事件监听
+     * @param bindKey 分组唯一标识
+     */
+    unbinds(bindKey: string): void;
 
-	/**
-	 * 清空全部事件监听（保留Map实例）
-	 */
-	clear(): void;
+    /**
+     * 清空全部事件监听（保留 Map 实例）
+     */
+    clear(): void;
 
-	/**
-	 * 销毁实例，清空所有数据与分组
-	 */
-	destroy(): void;
+    /**
+     * 销毁实例，清空所有数据与分组
+     */
+    destroy(): void;
 }
 
 /**
+ * 将 once() 注册时生成的包装函数反向映射回用户传入的原始处理函数，
+ * 以便 off(type, handler) 能像 Node 的 removeListener 那样移除它。
+ *
+ * 该映射定义在模块作用域，使得共享同一份 handler Map 的多个 emitter
+ * （通过 mitt(existingMap) 创建）都能解析出任意一方注册的包装函数。
+ *
+ * 键为 wrapper（弱引用），值为原始 handler；wrapper 被垃圾回收后条目自动消失。
+ */
+const onceHandlers = new WeakMap<object, object>();
+
+/**
  * 创建轻量事件发射器实例
- * @param all 外部传入共享事件Map，可选
+ *
+ * @name mitt
+ * @param all 可选的共享事件 Map；传入后会复用该 Map 而不是新建。
+ *            注意参数类型是可变 Map，因为 emitter 需要向其中写入监听器；
+ *            返回的 emitter.all 则是只读视图。
  * @returns Emitter 事件发射器
+ *
  * @example
- * @example
- * ```typescript
-//不初始化注册类型
-const emitter = mitt()
-// listen to an event
-emitter.on('foo', e => console.log('foo', e) )
-// listen to all events
-emitter.on('*', (type, e) => console.log(type, e) )
-// fire an event
-emitter.emit('foo', { a: 'b' })
-// clearing all events
-emitter.all.clear()
-// working with handler references:
-function onFoo() {}
-emitter.on('foo', onFoo)   // listen
-emitter.off('foo', onFoo)  // unlisten
-
-//初始化注册类型
-type Events = {
-  foo: string;
-  bar?: number;
-};
-const emitter = mitt<Events>(); // inferred as Emitter<Events>
-emitter.on('foo', (e) => {}); // 'e' has inferred type 'string'
-emitter.emit('foo', 42); // Error: Argument of type 'number' is not assignable to parameter of type 'string'. (2345)
-
+ * ```ts
+ * import mitt from './mitt';
+ *
+ * // 1. 定义事件类型映射
+ * type Events = {
+ *   foo: string;
+ *   bar?: number;
+ * };
+ *
+ * // 2. 创建发射器
+ * const emitter = mitt<Events>();
+ *
+ * // 3. 订阅
+ * emitter.on('foo', (payload) => console.log('foo:', payload));
+ *
+ * // 4. 触发
+ * emitter.emit('foo', 'hello'); // 输出: foo: hello
+ *
+ * // 5. 一次性监听
+ * emitter.once('foo', (payload) => console.log('once:', payload));
+ * emitter.emit('foo', 'a'); // 输出: once: a
+ * emitter.emit('foo', 'b'); // 无输出（once 已自动移除）
+ *
+ * // 6. 批量绑定与统一解绑
+ * emitter.binds('group1', [
+ *   { type: 'foo', handler: (p) => console.log('foo in group:', p) },
+ *   { type: 'bar', handler: (n) => console.log('bar in group:', n) },
+ * ]);
+ * emitter.unbinds('group1'); // 一次性解绑该分组所有监听
+ *
+ * // 7. 查询监听器数量
+ * console.log(emitter.listeners('foo'));      // 当前有效监听器数量
+ * console.log(emitter.hasListeners('foo'));   // 是否存在监听器
+ *
+ * // 8. 清空 / 销毁
+ * emitter.clear();     // 清空全部监听（保留 Map 实例）
+ * emitter.destroy();   // 同 clear，语义上表示销毁实例
+ *
+ * // 9. 共享同一份 handler Map 的多个发射器
+ * const shared: EventHandlerMap<Events> = new Map();
+ * const a = mitt<Events>(shared);
+ * const b = mitt<Events>(shared);
+ * a.on('foo', (p) => console.log('from a:', p));
+ * b.emit('foo', 'shared!'); // 输出: from a: shared!
+ *
+ * // 10. 只读检查注册状态
+ * console.log(emitter.all.get('foo')?.length ?? 0);
  * ```
  */
-export function mitt<Events extends Record<EventType, unknown>>(all?: EventHandlerMap<Events>): Emitter<Events> {
-	// 事件存储容器，统一内部存储 Handler<unknown> 规避联合类型冲突
-	const eventMap: EventHandlerMap<Events> = all ?? new Map();
-	// 事件分组存储：key=分组标识，value=绑定事件列表
-	const groups = new Map<string, GroupItem<Events>[]>();
-	// 标记当前是否正在派发事件（防止遍历中splice导致数组错乱）
-	const isDispatching = new Map<keyof Events, boolean>();
+export default function mitt<
+    Events extends Record<EventType, unknown> = Record<EventType, any>
+>(all?: EventHandlerMap<Events>): Emitter<Events> {
+    // 事件存储容器，内部统一存储 Handler<unknown> 规避联合类型冲突
+    const handlerMap: EventHandlerMap<Events> =
+        all ?? new Map<keyof Events, EventHandlerList<unknown>>();
 
-	/**
-	 * 获取指定事件的回调数组，不存在则自动创建空数组
-	 * @param type 事件名
-	 * @returns 当前事件回调列表
-	 */
-	const getHandlers = <K extends keyof Events>(type: K): Handler<unknown>[] => {
-		let handlers = eventMap.get(type);
-		if (!handlers) {
-			handlers = [];
-			eventMap.set(type, handlers);
-		}
-		return handlers;
-	};
+    // 事件分组存储：key = 分组标识，value = 该分组绑定的条目列表
+    const groups = new Map<string, Array<GroupEntry<Events>>>();
 
-	/**
-	 * 移除单个事件回调，派发中做占位标记而非直接删除
-	 * @param type 事件名
-	 * @param handler 要移除的回调，不传清空整个事件
-	 */
-	const removeHandler = <K extends keyof Events>(type: K, handler?: Handler<Events[K]>) => {
-		const handlers = getHandlers(type);
-		if (!handler) {
-			eventMap.delete(type);
-			return;
-		}
-		const target = handler as Handler<unknown>;
-		const idx = handlers.indexOf(target);
-		if (idx === -1) return;
-		if (isDispatching.get(type)) {
-			handlers[idx] = undefined as any;
-		} else {
-			handlers.splice(idx, 1);
-			if (handlers.length === 0) {
-				eventMap.delete(type);
-			}
-		}
-	};
+    /**
+     * 获取指定事件的回调数组；不存在则自动创建空数组并写入 Map
+     * @param type 事件名
+     * @returns 当前事件的回调列表
+     */
+    const getHandlers = (type: keyof Events): EventHandlerList<unknown> => {
+        let handlers = handlerMap.get(type);
+        if (!handlers) {
+            handlers = [];
+            handlerMap.set(type, handlers);
+        }
+        return handlers;
+    };
 
-	/**
-	 * 派发完成后清理数组中undefined占位，删除空事件key
-	 * @param type 事件名
-	 */
-	const cleanupDuringDispatch = <K extends keyof Events>(type: K) => {
-		const handlers = eventMap.get(type);
-		if (!handlers) return;
-		let hasValid = false;
-		for (let i = handlers.length - 1; i >= 0; i--) {
-			if (handlers[i] === undefined) {
-				handlers.splice(i, 1);
-			} else {
-				hasValid = true;
-			}
-		}
-		if (!hasValid) {
-			eventMap.delete(type);
-		}
-	};
+    /**
+     * 从指定事件中移除一个回调
+     * 同时支持直接匹配原始 handler 与通过 onceHandlers 反查 once 包装函数
+     * 移除后若数组为空，则删除该事件 key，保持 Map 干净
+     *
+     * @param type 事件名
+     * @param handler 要移除的回调；不传则删除整个事件 key
+     */
+    const removeHandler = (type: keyof Events, handler?: Handler<unknown>) => {
+        const handlers = handlerMap.get(type);
+        if (!handlers) return;
 
-	return {
-		all: eventMap,
+        // 不传 handler：删除整个事件 key
+        if (!handler) {
+            handlerMap.delete(type);
+            return;
+        }
 
-		on<Key extends keyof Events>(type: Key, handler: Handler<Events[Key]>) {
-			getHandlers(type).push(handler as Handler<unknown>);
-		},
+        // 使用普通 for 循环而非 findIndex，兼容 IE11
+        let index = -1;
+        for (let i = 0; i < handlers.length; i++) {
+            if (
+                handlers[i] === handler ||
+                onceHandlers.get(handlers[i] as object) === handler
+            ) {
+                index = i;
+                break;
+            }
+        }
 
-		once<Key extends keyof Events>(type: Key, handler: Handler<Events[Key]>) {
-			const wrapper: Handler<Events[Key]> = evt => {
-				removeHandler(type, wrapper);
-				handler(evt);
-			};
-			getHandlers(type).push(wrapper as Handler<unknown>);
-		},
+        if (index !== -1) {
+            handlers.splice(index, 1);
+            // 移除后数组为空，删除该 key，避免 Map 中堆积空数组
+            if (handlers.length === 0) {
+                handlerMap.delete(type);
+            }
+        }
+    };
 
-		off<Key extends keyof Events>(type: Key, handler?: Handler<Events[Key]>) {
-			removeHandler(type, handler);
-		},
+    /**
+     * 解绑指定分组的全部监听（内部实现）
+     * @param bindKey 分组标识
+     */
+    const unbindsInternal = (bindKey: string) => {
+        const registered = groups.get(bindKey);
+        if (!registered) return;
+        for (const entry of registered) {
+            removeHandler(entry.type, entry.handler);
+        }
+        groups.delete(bindKey);
+    };
 
-		emit<Key extends keyof Events>(type: Key, evt?: Events[Key]) {
-			const handlers = getHandlers(type);
-			if (handlers.length === 0) return;
-			isDispatching.set(type, true);
-			try {
-				const payload = evt as unknown;
-				for (const handler of handlers) {
-					if (!handler) continue;
-					try {
-						handler(payload);
-					} catch (err) {
-						console.error(`[Emitter] Handler error on event "${String(type)}":`, err);
-					}
-				}
-			} finally {
-				cleanupDuringDispatch(type);
-				isDispatching.delete(type);
-			}
-		},
+    return {
+        /**
+         * 事件类型 → 处理函数数组的映射表（只读视图）
+         * 对外只读：防止 emitter.all = ... 重新赋值，也防止
+         * emitter.all.set(...) / emitter.all.get(...)!.push(...)
+         * 等直接修改内部状态；修改监听器请走 on / once / off
+         */
+        all: handlerMap,
 
-		listeners<Key extends keyof Events>(type: Key) {
-			return getHandlers(type).filter(Boolean).length;
-		},
+        /**
+         * 为指定事件类型注册一个处理函数
+         *
+         * @param type 要监听的事件类型
+         * @param handler 在事件触发时被调用的处理函数
+         *
+         * @example
+         * ```ts
+         * type Events = { foo: string };
+         * const emitter = mitt<Events>();
+         * emitter.on('foo', (payload) => {
+         *   console.log(payload); // payload 被推断为 string
+         * });
+         * ```
+         */
+        on<Key extends keyof Events>(type: Key, handler: Handler<Events[Key]>) {
+            getHandlers(type).push(handler as unknown as Handler<unknown>);
+        },
 
-		hasListeners<Key extends keyof Events>(type: Key) {
-			return this.listeners(type) > 0;
-		},
+        /**
+         * 为指定事件类型注册一个"最多触发一次"的处理函数
+         * 该处理函数在首次被调用后会自动移除；也可以在首次触发前
+         * 通过 off(type, handler) 手动移除
+         *
+         * @param type 要监听的事件类型
+         * @param handler 在事件触发时被调用的处理函数（只会被调用一次）
+         *
+         * @example
+         * ```ts
+         * type Events = { foo: string };
+         * const emitter = mitt<Events>();
+         *
+         * emitter.once('foo', (payload) => {
+         *   console.log('只触发一次:', payload);
+         * });
+         *
+         * emitter.emit('foo', 'a'); // 输出: 只触发一次: a
+         * emitter.emit('foo', 'b'); // 无输出（已自动移除）
+         *
+         * // 在触发前也可以手动移除
+         * const handler = (p: string) => console.log(p);
+         * emitter.once('foo', handler);
+         * emitter.off('foo', handler); // 成功移除包装函数
+         * ```
+         */
+        once<Key extends keyof Events>(type: Key, handler: Handler<Events[Key]>) {
+            let isRun = false;
+            const wrapper = ((...args: Array<unknown>) => {
+                // emit() 会基于 handler 数组的快照进行调用。因此当某个较早注册的
+                // 监听器在本次 emit 中同步再次触发同一事件时，嵌套的 emit 会调用
+                // 本 wrapper，外层 emit 也可能再次调用它。用 `isRun` 做守卫，
+                // 确保该处理函数最多只被执行一次。
+                if (isRun) {
+                    return;
+                }
+                isRun = true;
+                // 从原数组移除自己（快照遍历下不影响本次 emit 的后续元素）
+                removeHandler(type, wrapper as unknown as Handler<unknown>);
+                (handler as (...args: Array<unknown>) => void)(...args);
+            }) as Handler<Events[Key]>;
+            // 建立 wrapper → 原始 handler 的映射，供 off() 反查使用
+            onceHandlers.set(wrapper, handler);
+            getHandlers(type).push(wrapper as unknown as Handler<unknown>);
+        },
 
-		binds<Key extends keyof Events>(bindKey: string, bindList: Array<{ type: Key; handler: Handler<Events[Key]> }>) {
-			this.unbinds(bindKey);
-			const registered: GroupItem<Events>[] = [];
-			for (const item of bindList) {
-				const h = item.handler as Handler<unknown>;
-				getHandlers(item.type).push(h);
-				registered.push({
-					type: item.type,
-					handler: h,
-				});
-			}
-			groups.set(bindKey, registered);
-		},
+        /**
+         * 移除指定事件类型下的处理函数
+         * 若省略 handler 参数，则清空该类型下的所有处理函数
+         *
+         * @param type 要取消订阅的事件类型
+         * @param handler 要移除的具体处理函数；省略则清除该类型下全部处理函数
+         *
+         * @example
+         * ```ts
+         * type Events = { foo: string };
+         * const emitter = mitt<Events>();
+         *
+         * const handler = (payload: string) => console.log(payload);
+         * emitter.on('foo', handler);
+         * emitter.off('foo', handler); // 只移除这一个处理函数
+         *
+         * // 省略 handler 会清空该类型下所有处理函数
+         * emitter.on('foo', (p) => console.log('a', p));
+         * emitter.on('foo', (p) => console.log('b', p));
+         * emitter.off('foo');
+         * ```
+         */
+        off<Key extends keyof Events>(
+            type: Key,
+            handler?: Handler<Events[Key]>
+        ) {
+            removeHandler(
+                type,
+                handler as unknown as Handler<unknown> | undefined
+            );
+        },
 
-		unbinds(bindKey: string) {
-			const registered = groups.get(bindKey);
-			if (!registered) return;
-			for (const { type, handler } of registered) {
-				removeHandler(type, handler as Handler<Events[keyof Events]>);
-			}
-			groups.delete(bindKey);
-		},
+        /**
+         * 触发指定事件类型的所有处理函数
+         * 基于 handler 数组的快照遍历，派发中调用 on/off 不影响本次派发
+         * 单个 handler 抛出的异常会被捕获并打印，不会中断其他 handler 的执行
+         *
+         * @param type 要触发的事件类型
+         * @param evt 任意值，会作为参数传给每个处理函数
+         *
+         * @example
+         * ```ts
+         * type Events = {
+         *   foo: string;
+         *   bar?: number;
+         * };
+         * const emitter = mitt<Events>();
+         *
+         * emitter.on('foo', (payload) => console.log('foo:', payload));
+         * emitter.emit('foo', 'hello'); // 输出: foo: hello
+         *
+         * // 负载类型允许 undefined 时可省略参数
+         * emitter.on('bar', (payload) => console.log('bar:', payload));
+         * emitter.emit('bar'); // 输出: bar: undefined
+         *
+         * // 若监听器内部修改监听列表，emit 使用快照，不会影响本次遍历
+         * emitter.on('foo', () => {
+         *   emitter.off('foo'); // 安全，不会跳过后续处理函数
+         * });
+         * ```
+         */
+        emit<Key extends keyof Events>(type: Key, evt?: Events[Key]) {
+            const handlers = handlerMap.get(type);
+            if (!handlers) return;
 
-		clear() {
-			eventMap.clear();
-			groups.clear();
-		},
+            // 使用快照遍历：派发中增删监听器不影响本次派发的元素集合
+            handlers.slice().map((handler) => {
+                try {
+                    handler(evt as unknown);
+                } catch (err) {
+                    console.error(
+                        `[Emitter] Handler error on event "${String(type)}":`,
+                        err
+                    );
+                }
+            });
+        },
 
-		destroy() {
-			this.clear();
-		},
-	};
+        /**
+         * 获取事件有效监听器数量
+         *
+         * @param type 事件名称
+         *
+         * @example
+         * ```ts
+         * const emitter = mitt<{ foo: string }>();
+         * emitter.on('foo', () => {});
+         * console.log(emitter.listeners('foo')); // 1
+         * ```
+         */
+        listeners<Key extends keyof Events>(type: Key): number {
+            return handlerMap.get(type)?.length ?? 0;
+        },
+
+        /**
+         * 判断事件是否存在有效监听器
+         *
+         * @param type 事件名称
+         *
+         * @example
+         * ```ts
+         * const emitter = mitt<{ foo: string }>();
+         * console.log(emitter.hasListeners('foo')); // false
+         * emitter.on('foo', () => {});
+         * console.log(emitter.hasListeners('foo')); // true
+         * ```
+         */
+        hasListeners<Key extends keyof Events>(type: Key): boolean {
+            return (handlerMap.get(type)?.length ?? 0) > 0;
+        },
+
+        /**
+         * 批量绑定一组事件，支持分组统一解绑
+         * 若 bindKey 已存在，会先解绑旧分组再绑定新分组
+         *
+         * @param bindKey 分组唯一标识
+         * @param bindList 批量事件配置列表
+         *
+         * @example
+         * ```ts
+         * type Events = { foo: string; bar: number };
+         * const emitter = mitt<Events>();
+         *
+         * emitter.binds('group1', [
+         *   { type: 'foo', handler: (p) => console.log('foo:', p) },
+         *   { type: 'bar', handler: (n) => console.log('bar:', n) },
+         * ]);
+         *
+         * emitter.emit('foo', 'a'); // foo: a
+         * emitter.emit('bar', 1);   // bar: 1
+         *
+         * emitter.unbinds('group1'); // 一次性解绑该分组所有监听
+         * emitter.emit('foo', 'b');  // 无输出
+         * ```
+         */
+        binds(bindKey: string, bindList: Array<BindItem<Events>>) {
+            // 若同 key 分组已存在，先解绑旧分组，避免重复注册
+            unbindsInternal(bindKey);
+            const registered: Array<GroupEntry<Events>> = [];
+            for (const item of bindList) {
+                const type = item.type as keyof Events;
+                const handler = item.handler as unknown as Handler<unknown>;
+                getHandlers(type).push(handler);
+                registered.push({ type, handler });
+            }
+            groups.set(bindKey, registered);
+        },
+
+        /**
+         * 解绑指定分组下全部事件监听
+         *
+         * @param bindKey 分组唯一标识
+         *
+         * @example
+         * ```ts
+         * emitter.binds('group1', [
+         *   { type: 'foo', handler: (p) => console.log(p) },
+         * ]);
+         * emitter.unbinds('group1'); // 解绑 group1 的全部监听
+         * ```
+         */
+        unbinds(bindKey: string) {
+            unbindsInternal(bindKey);
+        },
+
+        /**
+         * 清空全部事件监听（保留 Map 实例）
+         *
+         * @example
+         * ```ts
+         * emitter.on('foo', () => {});
+         * emitter.clear();
+         * console.log(emitter.listeners('foo')); // 0
+         * ```
+         */
+        clear() {
+            handlerMap.clear();
+            groups.clear();
+        },
+
+        /**
+         * 销毁实例，清空所有数据与分组
+         * 语义上与 clear() 一致，表示实例生命周期结束
+         *
+         * @example
+         * ```ts
+         * emitter.destroy();
+         * ```
+         */
+        destroy() {
+            handlerMap.clear();
+            groups.clear();
+        }
+    };
 }
